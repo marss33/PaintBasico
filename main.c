@@ -5,6 +5,7 @@
 #define BARRA 44          // alto de la barra de colores de arriba
 #define CANT_COLORES 12
 #define TAM_CUADRO 26
+#define MAX_PASOS 10      // cuantas veces se puede deshacer
 
 COLORREF colores[CANT_COLORES] = {
     RGB(0, 0, 0),       RGB(255, 255, 255), RGB(128, 128, 128), RGB(220, 30, 30),
@@ -19,6 +20,10 @@ int grosor = 5;
 HDC lienzo = NULL;
 HBITMAP lienzo_bmp = NULL;
 int lienzo_w, lienzo_h;
+
+// copias del lienzo para deshacer, la ultima es la mas nueva
+HBITMAP pasos[MAX_PASOS];
+int cant_pasos = 0;
 
 int dibujando = 0;   // 1 = pincel, 2 = goma
 POINT ultimo;
@@ -37,6 +42,35 @@ void crear_lienzo(HWND hwnd) {
     SelectObject(lienzo, lienzo_bmp);
     limpiar_lienzo();
     ReleaseDC(hwnd, hdc);
+}
+
+// se llama antes de cada cambio
+void guardar_paso(void) {
+    HBITMAP copia = CreateCompatibleBitmap(lienzo, lienzo_w, lienzo_h);
+    if (!copia) return;
+
+    HDC tmp = CreateCompatibleDC(lienzo);
+    HBITMAP viejo = SelectObject(tmp, copia);
+    BitBlt(tmp, 0, 0, lienzo_w, lienzo_h, lienzo, 0, 0, SRCCOPY);
+    SelectObject(tmp, viejo);
+    DeleteDC(tmp);
+
+    // si esta lleno se pierde el mas viejo
+    if (cant_pasos == MAX_PASOS) {
+        DeleteObject(pasos[0]);
+        for (int i = 1; i < MAX_PASOS; i++)
+            pasos[i - 1] = pasos[i];
+        cant_pasos--;
+    }
+    pasos[cant_pasos++] = copia;
+}
+
+void deshacer(void) {
+    if (cant_pasos == 0) return;
+    HBITMAP anterior = pasos[--cant_pasos];
+    SelectObject(lienzo, anterior);
+    DeleteObject(lienzo_bmp);
+    lienzo_bmp = anterior;
 }
 
 void trazar_linea(POINT a, POINT b, COLORREF color) {
@@ -72,7 +106,7 @@ void dibujar_barra(HDC hdc, int ancho) {
     }
 
     char texto[160];
-    sprintf(texto, "Grosor: %d  (ruedita o +/-)   Click der: goma   C: borrar   S: guardar", grosor);
+    sprintf(texto, "Grosor: %d  (ruedita o +/-)   Click der: goma   C: borrar   S: guardar   Ctrl+Z: deshacer", grosor);
     SetBkMode(hdc, TRANSPARENT);
     SetTextColor(hdc, RGB(40, 40, 40));
     TextOut(hdc, 20 + CANT_COLORES * (TAM_CUADRO + 6), 14, texto, (int)strlen(texto));
@@ -152,6 +186,7 @@ LRESULT CALLBACK WindowProcedure(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                 }
                 break;
             }
+            guardar_paso();
             dibujando = (msg == WM_LBUTTONDOWN) ? 1 : 2;
             ultimo.x = x;
             ultimo.y = y;
@@ -192,7 +227,11 @@ LRESULT CALLBACK WindowProcedure(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
         case WM_KEYDOWN:
             switch (wParam) {
                 case 'C':
+                    guardar_paso();
                     limpiar_lienzo();
+                    break;
+                case 'Z':
+                    if (GetKeyState(VK_CONTROL) < 0 && !dibujando) deshacer();
                     break;
                 case 'S': {
                     RECT rc;
@@ -242,6 +281,8 @@ LRESULT CALLBACK WindowProcedure(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
         case WM_DESTROY:
             DeleteDC(lienzo);
             DeleteObject(lienzo_bmp);
+            for (int i = 0; i < cant_pasos; i++)
+                DeleteObject(pasos[i]);
             PostQuitMessage(0);
             break;
 
